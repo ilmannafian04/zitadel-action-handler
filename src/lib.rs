@@ -1,3 +1,5 @@
+pub mod config;
+
 use std::time::Duration;
 
 use axum::{Json, Router, http::StatusCode, routing::get};

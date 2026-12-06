@@ -1,0 +1,77 @@
+use std::{collections::BTreeMap, env, fs, io, path::Path};
+
+use serde::Deserialize;
+use tracing_subscriber::EnvFilter;
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    #[serde(default)]
+    pub endpoints: BTreeMap<String, EndpointConfig>,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "type",
+    content = "config",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum EndpointConfig {
+    Transform { jq: String },
+}
+
+impl Config {
+    pub fn load(path: impl AsRef<Path>) -> io::Result<Self> {
+        let path = path.as_ref();
+        let yaml = fs::read_to_string(path).map_err(|err| {
+            io::Error::new(
+                err.kind(),
+                format!("failed to read {}: {err}", path.display()),
+            )
+        })?;
+
+        let config: Option<Self> = serde_saphyr::from_str(&yaml).map_err(|err| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("invalid configuration in {}: {err}", path.display()),
+            )
+        })?;
+
+        Ok(config.unwrap_or_default())
+    }
+}
+
+pub struct AppConfig {
+    pub host: String,
+    pub port: u16,
+    pub log_filter: EnvFilter,
+}
+
+impl AppConfig {
+    pub fn from_env() -> io::Result<Self> {
+        let host: String = env_or_default("HOST", "0.0.0.0")?;
+        let port: u16 = env_or_default("PORT", "8080")?.parse().map_err(|err| {
+            io::Error::new(io::ErrorKind::InvalidInput, format!("invalid PORT: {err}"))
+        })?;
+        let log_filter: EnvFilter =
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+
+        Ok(Self {
+            host,
+            port,
+            log_filter,
+        })
+    }
+}
+
+fn env_or_default(name: &str, default: &str) -> io::Result<String> {
+    match env::var(name) {
+        Ok(value) => Ok(value),
+        Err(env::VarError::NotPresent) => Ok(default.to_owned()),
+        Err(err) => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("invalid {name}: {err}"),
+        )),
+    }
+}

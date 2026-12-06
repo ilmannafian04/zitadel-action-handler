@@ -1,22 +1,31 @@
-use std::{env, net::SocketAddr};
+use std::{env, io::ErrorKind, path::Path};
 
 use tokio::net::TcpListener;
-use tracing_subscriber::EnvFilter;
+use zitadel_action_handler::config::{AppConfig, Config};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let app_config = AppConfig::from_env()?;
     tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("info,tower_http=debug")),
-        )
+        .with_env_filter(app_config.log_filter)
         .init();
 
-    let addr: SocketAddr = env::var("BIND_ADDR")
-        .unwrap_or_else(|_| "0.0.0.0:8080".to_owned())
-        .parse()?;
+    let config_path = env::var_os("CONFIG_PATH");
+    let path = config_path
+        .as_deref()
+        .map(Path::new)
+        .unwrap_or_else(|| Path::new("config.yaml"));
+    let config = match Config::load(path) {
+        Err(err) if config_path.is_none() && err.kind() == ErrorKind::NotFound => Config::default(),
+        result => result?,
+    };
+    tracing::info!(
+        endpoints = config.endpoints.len(),
+        "configuration initialized"
+    );
 
-    let listener = TcpListener::bind(addr).await?;
+    let listener = TcpListener::bind((app_config.host.as_str(), app_config.port)).await?;
+    let addr = listener.local_addr()?;
     tracing::info!(%addr, "listening");
 
     axum::serve(listener, zitadel_action_handler::app())
