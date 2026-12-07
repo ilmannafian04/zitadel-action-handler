@@ -28,7 +28,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let addr = listener.local_addr()?;
     tracing::info!(%addr, "listening");
 
-    axum::serve(listener, zitadel_action_handler::app())
+    axum::serve(listener, zitadel_action_handler::app(config))
         .with_graceful_shutdown(shutdown_signal())
         .await?;
 
