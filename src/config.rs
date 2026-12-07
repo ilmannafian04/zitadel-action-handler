@@ -1,7 +1,15 @@
 use std::{collections::BTreeMap, env, fs, io, path::Path};
 
-use serde::Deserialize;
+use jaq_core::{
+    Compiler, Filter,
+    data::JustLut,
+    load::{Arena, File, Loader, import},
+};
+use jaq_json::Val;
+use serde::{Deserialize, Deserializer, de};
 use tracing_subscriber::EnvFilter;
+
+pub type CompiledFilter = Filter<JustLut<Val>>;
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -18,7 +26,41 @@ pub struct Config {
     deny_unknown_fields
 )]
 pub enum EndpointConfig {
-    Transform { jq: String },
+    Transform {
+        #[serde(deserialize_with = "deserialize_jq")]
+        jq: CompiledFilter,
+    },
+}
+
+fn deserialize_jq<'de, D: Deserializer<'de>>(deserializer: D) -> Result<CompiledFilter, D::Error> {
+    let source = String::deserialize(deserializer)?;
+    let definitions = jaq_core::defs()
+        .chain(jaq_std::defs())
+        .chain(jaq_json::defs());
+    let functions = jaq_core::funs()
+        .chain(jaq_std::funs())
+        .chain(jaq_json::funs());
+
+    let arena = Arena::default();
+    let source = File {
+        path: (),
+        code: source.as_str(),
+    };
+    let modules = Loader::new(definitions)
+        .load(&arena, source)
+        .map_err(|errors| {
+            de::Error::custom(format_args!("could not parse jq filter: {errors:?}"))
+        })?;
+
+    import(&modules, |_| Err("data imports are unsupported".into()))
+        .map_err(|_| de::Error::custom("jq filters cannot import data files"))?;
+
+    Compiler::default()
+        .with_funs(functions)
+        .compile(modules)
+        .map_err(|errors| {
+            de::Error::custom(format_args!("could not compile jq filter: {errors:?}"))
+        })
 }
 
 impl Config {
