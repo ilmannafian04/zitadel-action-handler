@@ -1,0 +1,132 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request: {}
+  workflow_dispatch:
+    inputs:
+      container-force-push:
+        description: Publish the container image even outside the default branch
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  RUST_TOOLCHAIN: "1.100.1"
+
+jobs:
+  test:
+    name: Test
+    runs-on: [ubuntu-26.04]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Cache Rust toolchain
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.rustup/toolchains/${{ env.RUST_TOOLCHAIN }}-x86_64-unknown-linux-gnu
+            ~/.rustup/update-hashes/${{ env.RUST_TOOLCHAIN }}-x86_64-unknown-linux-gnu
+          key: rustup-ubuntu-26.04-${{ runner.arch }}-${{ env.RUST_TOOLCHAIN }}
+
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-update --no-self-update --default
+
+      - name: Cache Cargo downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: cargo-registry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+
+      - name: Run Rust tests
+        run: cargo test --locked
+
+  build:
+    name: Build Rust binary
+    needs: [test]
+    runs-on: [ubuntu-26.04]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Cache Rust toolchain
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.rustup/toolchains/${{ env.RUST_TOOLCHAIN }}-x86_64-unknown-linux-gnu
+            ~/.rustup/update-hashes/${{ env.RUST_TOOLCHAIN }}-x86_64-unknown-linux-gnu
+          key: rustup-ubuntu-26.04-${{ runner.arch }}-${{ env.RUST_TOOLCHAIN }}
+
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-update --no-self-update --default
+
+      - name: Cache Cargo downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: cargo-registry-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+
+      - name: Build Rust binary
+        run: cargo build --release --locked
+
+  docker-build:
+    name: Build Docker image
+    needs: [test]
+    runs-on: [ubuntu-26.04]
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set image tag
+        id: image
+        run: |
+          ref_tag=$(sed -E 's/[^A-Za-z0-9_.-]+/-/g; s/^[.-]+//' <<< "$GITHUB_REF_NAME")
+          ref_tag=${ref_tag:-ref}
+          echo "tag=${ref_tag:0:120}-${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate Docker metadata
+        id: metadata
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          tags: type=raw,value=${{ steps.image.outputs.tag }}
+
+      - name: Check whether to publish
+        id: publish
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          FORCE_PUSH: ${{ inputs['container-force-push'] }}
+        run: |
+          if [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" || ( "$GITHUB_EVENT_NAME" == workflow_dispatch && "$FORCE_PUSH" == true ) ]]; then
+            echo 'enabled=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        if: steps.publish.outputs.enabled == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build container image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: ${{ steps.publish.outputs.enabled == 'true' }}
+          tags: ghcr.io/${{ github.repository }}:${{ steps.metadata.outputs.tags }}
+          labels: ${{ steps.metadata.outputs.labels }}
+          annotations: ${{ steps.metadata.outputs.annotations }}
