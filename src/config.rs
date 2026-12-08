@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, env, fs, io, path::Path};
+use std::{collections::BTreeMap, env, fs, io, path::Path, sync::Arc};
 
 use jaq_core::{
     Compiler, Filter,
@@ -19,13 +19,62 @@ pub struct Config {
 }
 
 #[derive(Deserialize)]
+#[serde(try_from = "EndpointDefinition")]
+pub struct EndpointConfig {
+    pub signing_key: Option<String>,
+    pub action: Arc<ActionConfig>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct EndpointDefinition {
+    signing_key: Option<String>,
+    signing_key_env: Option<String>,
+    #[serde(flatten)]
+    action: ActionConfig,
+}
+
+impl TryFrom<EndpointDefinition> for EndpointConfig {
+    type Error = String;
+
+    fn try_from(definition: EndpointDefinition) -> Result<Self, Self::Error> {
+        let signing_key = match (definition.signing_key, definition.signing_key_env) {
+            (Some(_), Some(_)) => {
+                return Err("set either signing-key or signing-key-env".into());
+            }
+            (Some(key), None) => Some(key),
+            (None, Some(name)) => Some(env::var(&name).map_err(|err| match err {
+                env::VarError::NotPresent => {
+                    format!("ZITADEL signing key environment variable {name:?} is not set")
+                }
+                env::VarError::NotUnicode(_) => {
+                    format!("ZITADEL signing key environment variable {name:?} must be valid UTF-8")
+                }
+            })?),
+            (None, None) => None,
+        };
+
+        if let Some(key) = &signing_key
+            && key.trim().is_empty()
+        {
+            return Err("ZITADEL signing key must not be blank".into());
+        }
+
+        Ok(Self {
+            signing_key,
+            action: Arc::new(definition.action),
+        })
+    }
+}
+
+#[derive(Deserialize)]
 #[serde(
     tag = "type",
     content = "config",
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-pub enum EndpointConfig {
+pub enum ActionConfig {
     Transform {
         #[serde(deserialize_with = "deserialize_jq")]
         jq: CompiledFilter,

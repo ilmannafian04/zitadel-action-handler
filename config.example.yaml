@@ -2,6 +2,9 @@ endpoints:
   add-organization-claim:
     # ZITADEL Actions v2 PreAccessToken function with a REST Call target.
     type: transform
+    # Set this environment variable to the target's signing key.
+    # Alternatively, use signing-key for a literal value.
+    signing-key-env: ZITADEL_ADD_ORGANIZATION_CLAIM_SIGNING_KEY
     config:
       jq: |
         {

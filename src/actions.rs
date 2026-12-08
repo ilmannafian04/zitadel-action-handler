@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
 use axum::{
-    Router,
+    Extension, Router,
     body::Bytes,
-    extract::{FromRequest, Path, Request, State},
+    extract::{Path, rejection::BytesRejection},
     http::{StatusCode, header::CONTENT_TYPE},
+    middleware,
     response::IntoResponse,
     routing::post,
 };
@@ -12,26 +13,29 @@ use jaq_core::{Ctx, Vars, data::JustLut};
 use jaq_json::Val;
 use serde_json::Value;
 
-use crate::config::{CompiledFilter, Config, EndpointConfig};
+use crate::{
+    config::{ActionConfig, CompiledFilter, Config},
+    zitadel::verify_action_callback,
+};
 
-pub(super) fn routes() -> Router<Arc<Config>> {
-    Router::new().route("/{name}", post(dispatch_action))
+pub fn routes(config: Config) -> Router {
+    Router::new().route(
+        "/{name}",
+        post(dispatch_action).route_layer(middleware::from_fn_with_state(
+            Arc::new(config),
+            verify_action_callback,
+        )),
+    )
 }
 
 async fn dispatch_action(
     Path(name): Path<String>,
-    State(config): State<Arc<Config>>,
-    request: Request,
+    Extension(action): Extension<Arc<ActionConfig>>,
+    body: Result<Bytes, BytesRejection>,
 ) -> Result<impl IntoResponse, StatusCode> {
-    let Some(endpoint) = config.endpoints.get(&name) else {
-        return Err(StatusCode::NOT_FOUND);
-    };
-
-    match endpoint {
-        EndpointConfig::Transform { jq } => {
-            let body = Bytes::from_request(request, &())
-                .await
-                .map_err(|rejection| rejection.status())?;
+    match action.as_ref() {
+        ActionConfig::Transform { jq } => {
+            let body = body.map_err(|rejection| rejection.status())?;
             let input = jaq_json::read::parse_single(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
 
             let output = execute_transform(jq, input).map_err(|reason| {
