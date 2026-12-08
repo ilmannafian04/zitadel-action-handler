@@ -1,0 +1,133 @@
+name: Release
+
+on:
+  workflow_dispatch: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+
+permissions: {}
+
+jobs:
+  release:
+    name: Release
+    runs-on: [ubuntu-slim]
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      commit: ${{ steps.tag.outputs.commit }}
+    steps:
+      - name: Validate release branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+            echo "::error title=Invalid release branch::Dispatch this workflow from the default branch ($DEFAULT_BRANCH). Selected ref: $GITHUB_REF"
+            exit 1
+          fi
+
+      - name: Show release target
+        run: |
+          echo "Ref: $GITHUB_REF"
+          echo "Commit: $GITHUB_SHA"
+
+      - name: Generate GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Install tools
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          mise_toml: |
+            [tools]
+            git-cliff = "2.14.2"
+
+      - name: Calculate release version
+        id: version
+        run: |
+          version=$(git-cliff --bumped-version)
+          echo "Release version: $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Create Git tag
+        id: tag
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.version }}
+        run: |
+          tag_ref="refs/tags/$RELEASE_TAG"
+          git check-ref-format "$tag_ref"
+
+          remote_tag=$(git ls-remote --tags --refs origin "$tag_ref")
+          if [[ -n "$remote_tag" ]]; then
+            echo "Tag $RELEASE_TAG already exists. Skipping."
+            git fetch --no-tags origin "$tag_ref"
+            release_commit=$(git rev-parse 'FETCH_HEAD^{commit}')
+          else
+            git push origin "$GITHUB_SHA:$tag_ref"
+            release_commit="$GITHUB_SHA"
+          fi
+          echo "commit=$release_commit" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.version.outputs.version }}
+        run: |
+          if gh release view -- "$RELEASE_TAG" > /dev/null 2>&1; then
+            echo "GitHub Release for $RELEASE_TAG already exists. Skipping."
+          else
+            gh release create --verify-tag --generate-notes -- "$RELEASE_TAG"
+          fi
+
+  tag-release-image:
+    name: Tag release image
+    needs: [release]
+    runs-on: [ubuntu-slim]
+    permissions:
+      packages: write
+    steps:
+      - name: Install tools
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          mise_toml: |
+            [tools]
+            crane = "0.22.1"
+
+      - name: Log in to GHCR
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: echo "$GHCR_TOKEN" | crane auth login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Get build tag
+        id: build-tag
+        env:
+          RELEASE_COMMIT: ${{ needs.release.outputs.commit }}
+        run: |
+          ref_tag=$(sed -E 's/[^A-Za-z0-9_.-]+/-/g; s/^[.-]+//' <<< "$GITHUB_REF_NAME")
+          ref_tag=${ref_tag:-ref}
+          echo "tag=${ref_tag:0:120}-${RELEASE_COMMIT:0:7}" >> "$GITHUB_OUTPUT"
+
+      - name: Tag existing CI image
+        env:
+          RELEASE_VERSION: ${{ needs.release.outputs.version }}
+          BUILD_TAG: ${{ steps.build-tag.outputs.tag }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          existing_tags=$(crane ls "$image")
+          if grep -Fxq -- "$RELEASE_VERSION" <<< "$existing_tags"; then
+            echo "Image tag $image:$RELEASE_VERSION already exists. Skipping."
+          else
+            source_image=$(crane digest --full-ref "$image:$BUILD_TAG")
+            echo "Tagging $source_image as $image:$RELEASE_VERSION"
+            crane tag "$source_image" "$RELEASE_VERSION"
+          fi
