@@ -4,5 +4,14 @@
     "config:recommended",
     "helpers:pinGitHubActionDigests",
     ":maintainLockFilesWeekly"
+  ],
+  "lockFileMaintenance": {
+    "automerge": true
+  },
+  "packageRules": [
+    {
+      "matchUpdateTypes": ["minor", "patch"],
+      "automerge": true
+    }
   ]
 }
