@@ -17,14 +17,17 @@
       "automerge": true
     },
     {
-      "matchManagers": ["rust-toolchain"],
-      "matchDepTypes": ["toolchain"],
-      "semanticCommitType": "fix"
+      "matchManagers": ["cargo", "rust-toolchain"],
+      "semanticCommitType": "chore"
     },
     {
       "matchManagers": ["dockerfile"],
       "matchDepTypes": ["stage", "final"],
-      "semanticCommitType": "fix"
+      "semanticCommitType": "chore"
+    },
+    {
+      "matchManagers": ["github-actions", "mise"],
+      "semanticCommitType": "ci"
     }
   ]
 }
