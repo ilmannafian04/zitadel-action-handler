@@ -12,6 +12,16 @@
     {
       "matchUpdateTypes": ["minor", "patch"],
       "automerge": true
+    },
+    {
+      "matchManagers": ["rust-toolchain"],
+      "matchDepTypes": ["toolchain"],
+      "semanticCommitType": "fix"
+    },
+    {
+      "matchManagers": ["dockerfile"],
+      "matchDepTypes": ["stage", "final"],
+      "semanticCommitType": "fix"
     }
   ]
 }
