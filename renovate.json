@@ -2,16 +2,29 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended",
-    "helpers:pinGitHubActionDigests",
-    ":maintainLockFilesWeekly"
+    "helpers:pinGitHubActionDigests"
   ],
+  "schedule": ["* * 22-28 * *"],
+  "updateNotScheduled": false,
   "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["* * 22-28 * *"],
     "automerge": true
   },
   "packageRules": [
     {
       "matchUpdateTypes": ["minor", "patch"],
       "automerge": true
+    },
+    {
+      "matchManagers": ["rust-toolchain"],
+      "matchDepTypes": ["toolchain"],
+      "semanticCommitType": "fix"
+    },
+    {
+      "matchManagers": ["dockerfile"],
+      "matchDepTypes": ["stage", "final"],
+      "semanticCommitType": "fix"
     }
   ]
 }
