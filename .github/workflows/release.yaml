@@ -119,17 +119,46 @@ jobs:
           ref_tag=${ref_tag:-ref}
           echo "tag=${ref_tag:0:120}-${RELEASE_COMMIT:0:7}" >> "$GITHUB_OUTPUT"
 
-      - name: Tag existing CI image
+      - name: Resolve source image
+        id: source-image
         env:
-          RELEASE_VERSION: ${{ needs.release.outputs.version }}
           BUILD_TAG: ${{ steps.build-tag.outputs.tag }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          source_image=$(crane digest --full-ref "$image:$BUILD_TAG")
+          echo "ref=$source_image" >> "$GITHUB_OUTPUT"
+
+      - name: Tag release image version
+        env:
+          RELEASE_VERSION: ${{ needs.release.outputs.version }}
+          SOURCE_IMAGE: ${{ steps.source-image.outputs.ref }}
+        run: |
+          image="${SOURCE_IMAGE%@*}"
           existing_tags=$(crane ls "$image")
           if grep -Fxq -- "$RELEASE_VERSION" <<< "$existing_tags"; then
             echo "Image tag $image:$RELEASE_VERSION already exists. Skipping."
           else
-            source_image=$(crane digest --full-ref "$image:$BUILD_TAG")
-            echo "Tagging $source_image as $image:$RELEASE_VERSION"
-            crane tag "$source_image" "$RELEASE_VERSION"
+            echo "Tagging $SOURCE_IMAGE as $image:$RELEASE_VERSION"
+            crane tag "$SOURCE_IMAGE" "$RELEASE_VERSION"
+          fi
+
+      - name: Update latest image tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.release.outputs.version }}
+          SOURCE_IMAGE: ${{ steps.source-image.outputs.ref }}
+        run: |
+          latest_release=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          image="${SOURCE_IMAGE%@*}"
+          existing_tags=$(crane ls "$image")
+          latest_image=""
+          if grep -Fxq -- latest <<< "$existing_tags"; then
+            latest_image=$(crane digest --full-ref "$image:latest")
+          fi
+
+          if [[ "$RELEASE_VERSION" == "$latest_release" && "$latest_image" != "$SOURCE_IMAGE" ]]; then
+            echo "Tagging $SOURCE_IMAGE as $image:latest"
+            crane tag "$SOURCE_IMAGE" latest
+          else
+            echo "Skipping latest because another release is marked latest or the digest already matches."
           fi
