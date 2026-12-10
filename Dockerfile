@@ -1,4 +1,4 @@
-FROM rust:1.100.1-alpine3.24 AS builder
+FROM rust:1.100.1-alpine AS builder
 
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
