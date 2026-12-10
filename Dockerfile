@@ -10,6 +10,7 @@ FROM alpine:3.25
 RUN apk add --no-cache tzdata
 
 WORKDIR /app
+COPY LICENSE /app/LICENSE
 COPY --from=builder /build/target/release/zitadel-action-handler /usr/local/bin/zitadel-action-handler
 
 EXPOSE 8080
