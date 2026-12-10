@@ -11,6 +11,10 @@ on:
         type: boolean
         default: false
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 permissions:
   contents: read
 
@@ -135,11 +139,25 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Check existing tag
+        id: check-existing-tag
+        if: steps.publish.outputs.enabled == 'true'
+        env:
+          IMAGE_TAG: ${{ steps.metadata.outputs.tags }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$IMAGE_TAG"
+          if docker buildx imagetools inspect --raw "$image" >/dev/null; then
+            echo "Image $image already exists. Skipping push."
+            echo 'exist=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'exist=false' >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build container image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          push: ${{ steps.publish.outputs.enabled == 'true' }}
+          push: ${{ steps.publish.outputs.enabled == 'true' && steps.check-existing-tag.outputs.exist == 'false' }}
           tags: ghcr.io/${{ github.repository }}:${{ steps.metadata.outputs.tags }}
           labels: ${{ steps.metadata.outputs.labels }}
           annotations: ${{ steps.metadata.outputs.annotations }}
